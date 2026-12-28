@@ -1,6 +1,6 @@
 {
   "name": "tunnelgate",
-  "version": "2.2.3",
+  "version": "2.2.4",
   "description": "One-Click RDP via Cloudflare Tunnel",
   "author": {
     "name": "TunnelGate",

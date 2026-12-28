@@ -438,18 +438,26 @@ if (isMac) {
     console.log('  Ad-hoc signed all dylibs');
   }
 
-  // OpenSSL 3 only offers RC4 (needed by NTLM sealing during NLA) through the
+  // OpenSSL 3+ only offers RC4 (needed by NTLM sealing during NLA) through the
   // legacy provider. Without it winpr_RC4_Update dereferences a NULL cipher and
   // the app segfaults on connect. Bundle legacy.dylib next to the bundled
   // libcrypto and point it at that copy so it works without Homebrew installed.
-  const bundledCrypto = path.join(addonOutDir, 'libcrypto.3.dylib');
-  if (fs.existsSync(bundledCrypto)) {
+  // The major version comes from what winpr links, since Homebrew's default moves.
+  const winpr = fs.readdirSync(addonOutDir).find((f) => /^libwinpr.*\.dylib$/.test(f));
+  const linked = winpr && spawnSync('otool', ['-L', path.join(addonOutDir, winpr)], { encoding: 'utf8' }).stdout;
+  const sslMajor = ((linked || '').match(/libcrypto\.(\d+)\.dylib/) || [])[1];
+  if (!sslMajor) {
+    console.error('  ERROR: cannot tell which libcrypto winpr links; RDP login would crash on macOS');
+    process.exit(1);
+  }
+  {
+    const cryptoName = `libcrypto.${sslMajor}.dylib`;
     const legacySrc = [
-      '/opt/homebrew/opt/openssl@3/lib/ossl-modules/legacy.dylib',
-      '/usr/local/opt/openssl@3/lib/ossl-modules/legacy.dylib',
+      `/opt/homebrew/opt/openssl@${sslMajor}/lib/ossl-modules/legacy.dylib`,
+      `/usr/local/opt/openssl@${sslMajor}/lib/ossl-modules/legacy.dylib`,
     ].find((c) => fs.existsSync(c));
     if (!legacySrc) {
-      console.error('  ERROR: OpenSSL legacy.dylib not found (brew install openssl@3); RDP login would crash on macOS');
+      console.error(`  ERROR: OpenSSL legacy.dylib not found (brew install openssl@${sslMajor}); RDP login would crash on macOS`);
       process.exit(1);
     }
     const osslDir = path.join(addonOutDir, 'ossl-modules');
@@ -460,7 +468,7 @@ if (isMac) {
     const otool = spawnSync('otool', ['-L', legacyDest], { encoding: 'utf8' });
     for (const line of (otool.stdout || '').split('\n')) {
       const m = line.match(/^\t\s*(\S*libcrypto\S*\.dylib)\s/);
-      if (m) spawnSync('install_name_tool', ['-change', m[1], '@loader_path/../libcrypto.3.dylib', legacyDest], { stdio: 'ignore' });
+      if (m) spawnSync('install_name_tool', ['-change', m[1], `@loader_path/../${cryptoName}`, legacyDest], { stdio: 'ignore' });
     }
     spawnSync('codesign', ['--force', '--sign', '-', legacyDest], { stdio: 'ignore' });
     fs.writeFileSync(path.join(addonOutDir, 'openssl.cnf'), [
